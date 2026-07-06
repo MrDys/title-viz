@@ -1,0 +1,13 @@
+[project]
+name = "title-viz-pipeline"
+version = "0.1.0"
+description = "Offline preprocessing pipeline for the movie title similarity atlas."
+requires-python = ">=3.11"
+dependencies = [
+  "datasketch==1.10.0",
+  "scikit-learn==1.9.0",
+  "umap-learn==0.5.12",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

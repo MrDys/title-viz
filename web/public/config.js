@@ -1,0 +1,1 @@
+window.__TITLE_VIZ_ARTIFACT_BASE_URL__ = window.__TITLE_VIZ_ARTIFACT_BASE_URL__ ?? null;

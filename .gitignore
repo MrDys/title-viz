@@ -1,0 +1,14 @@
+.DS_Store
+.pytest_cache/
+__pycache__/
+artifacts/
+movie_ids_07_03_2026.json
+pipeline/.venv/
+_bmad/
+_bmad-output/
+.agents/
+.uv-cache/
+inspo/
+ui-prototypes/
+web/dist/
+web/node_modules/
