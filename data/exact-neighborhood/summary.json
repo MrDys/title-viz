@@ -1,0 +1,7 @@
+{
+  "family": "exact-neighborhood",
+  "output_path": "../artifacts/release/latin-catalog-public-05/browser/exact-neighborhood",
+  "source_path": "../artifacts/release/latin-catalog-public-05/pipeline/neighbors/neighbors.ndjson",
+  "summary_path": "../artifacts/release/latin-catalog-public-05/browser/exact-neighborhood/summary.json",
+  "written_records": 296290
+}

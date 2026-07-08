@@ -1,0 +1,1 @@
+{"family":"exact-neighborhood-sharded","shard_count":512,"shard_key_width":3,"shard_path_template":"shards/{shard_key}.json","shard_strategy":"tmdb-id-modulo"}

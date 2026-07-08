@@ -1,0 +1,7 @@
+{
+  "family": "multiscale-map",
+  "output_path": "../artifacts/release/latin-catalog-public-05/browser/multiscale-map",
+  "source_path": "../artifacts/release/latin-catalog-public-05/pipeline/clustering/constellations.ndjson",
+  "summary_path": "../artifacts/release/latin-catalog-public-05/browser/multiscale-map/summary.json",
+  "written_records": 296290
+}
