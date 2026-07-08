@@ -27,6 +27,7 @@ _LABEL_STOPWORDS = {
     "la",
     "las",
     "le",
+    "les",
     "los",
     "of",
     "on",
@@ -72,16 +73,22 @@ def _bucket_key(script_bucket: str) -> str:
     return script_bucket.casefold().replace(" ", "-")
 
 
-def _label_tokens(row: dict) -> list[str]:
+def _title_tokens(row: dict, *, include_stopwords: bool = False) -> list[str]:
     normalized_title = row.get("normalized_title", "")
     if not isinstance(normalized_title, str):
         return []
     tokens = []
     for token in _TOKEN_PATTERN.findall(normalized_title):
-        if len(token) <= 1 or token in _LABEL_STOPWORDS or token.isdigit():
+        if len(token) <= 1 or token.isdigit():
+            continue
+        if not include_stopwords and token in _LABEL_STOPWORDS:
             continue
         tokens.append(token)
     return tokens
+
+
+def _label_tokens(row: dict) -> list[str]:
+    return _title_tokens(row, include_stopwords=False)
 
 
 def _format_label(token: str) -> str:
@@ -91,12 +98,18 @@ def _format_label(token: str) -> str:
 
 
 def _label_phrases(row: dict) -> list[tuple[str, ...]]:
-    tokens = _label_tokens(row)
+    phrase_tokens = _title_tokens(row, include_stopwords=True)
+    label_tokens = _label_tokens(row)
     phrases: list[tuple[str, ...]] = []
-    for token in tokens:
+    for token in label_tokens:
         phrases.append((token,))
-    for index in range(len(tokens) - 1):
-        phrases.append((tokens[index], tokens[index + 1]))
+    max_phrase_length = min(4, len(phrase_tokens))
+    for phrase_length in range(2, max_phrase_length + 1):
+        for index in range(len(phrase_tokens) - phrase_length + 1):
+            phrase = tuple(phrase_tokens[index : index + phrase_length])
+            if not any(token not in _LABEL_STOPWORDS for token in phrase):
+                continue
+            phrases.append(phrase)
     return phrases
 
 
@@ -125,25 +138,40 @@ def _derive_constellation_label_descriptor(rows: list[dict]) -> LabelDescriptor:
             if count >= minimum_coverage and not (len(phrase) == 1 and len(phrase[0]) <= 4 and count < math.ceil(len(rows) * 0.28))
         ]
         if candidates:
-            sorted_candidates = sorted(
-                candidates,
-                key=lambda item: (
-                    -len(item[0]),
-                    -item[1],
-                    -sum(len(token) for token in item[0]),
-                    item[0],
-                ),
-            )
-            best_phrase, best_count = sorted_candidates[0]
-            if len(best_phrase) > 1:
-                unigram_candidates = [(phrase, count) for phrase, count in candidates if len(phrase) == 1]
-                if unigram_candidates:
-                    best_unigram, unigram_count = sorted(
-                        unigram_candidates,
-                        key=lambda item: (-item[1], -len(item[0][0]), item[0]),
-                    )[0]
-                    if unigram_count >= math.ceil(len(rows) * 0.85) and unigram_count - best_count >= 2:
-                        best_phrase = best_unigram
+            unigram_candidates = [item for item in candidates if len(item[0]) == 1]
+            phrase_candidates = [item for item in candidates if len(item[0]) > 1]
+
+            best_unigram: tuple[tuple[str, ...], int] | None = None
+            if unigram_candidates:
+                best_unigram = sorted(
+                    unigram_candidates,
+                    key=lambda item: (-item[1], -len(item[0][0]), item[0]),
+                )[0]
+
+            best_phrase: tuple[str, ...]
+            best_count: int
+            if phrase_candidates:
+                best_phrase, best_count = sorted(
+                    phrase_candidates,
+                    key=lambda item: (
+                        -item[1],
+                        -len(item[0]),
+                        -sum(len(token) for token in item[0]),
+                        item[0],
+                    ),
+                )[0]
+                if best_unigram is not None:
+                    _, unigram_count = best_unigram
+                    phrase_ratio_threshold = 0.6 if len(rows) <= 3 else 0.82
+                    if best_count < max(2, math.ceil(len(rows) * 0.22)) or best_count < math.ceil(unigram_count * phrase_ratio_threshold):
+                        best_phrase, best_count = best_unigram
+            elif best_unigram is not None:
+                best_phrase, best_count = best_unigram
+            else:
+                best_phrase, best_count = sorted(
+                    candidates,
+                    key=lambda item: (-item[1], -len(item[0]), -sum(len(token) for token in item[0]), item[0]),
+                )[0]
             return LabelDescriptor(
                 label=" ".join(_format_label(token) for token in best_phrase),
                 phrase=best_phrase,
@@ -156,6 +184,145 @@ def _derive_constellation_label_descriptor(rows: list[dict]) -> LabelDescriptor:
 
 def _derive_constellation_label(rows: list[dict]) -> str:
     return _derive_constellation_label_descriptor(rows).label
+
+
+def _derive_duplicate_safe_label(rows: list[dict], descriptor: LabelDescriptor) -> str:
+    if descriptor.source != "phrase" or not descriptor.phrase or len(descriptor.phrase) != 1:
+        return _representative_row(rows)["display_title"]
+
+    anchor = descriptor.phrase[0]
+    phrase_counts: dict[tuple[str, ...], int] = {}
+    for row in rows:
+        seen = set()
+        for phrase in _label_phrases(row):
+            if len(phrase) <= 1 or anchor not in phrase or phrase in seen:
+                continue
+            phrase_counts[phrase] = phrase_counts.get(phrase, 0) + 1
+            seen.add(phrase)
+
+    if phrase_counts:
+        best_phrase, best_count = sorted(
+            phrase_counts.items(),
+            key=lambda item: (-item[1], -len(item[0]), -sum(len(token) for token in item[0]), item[0]),
+        )[0]
+        anchor_count = sum(1 for row in rows if _row_matches_phrase(row, descriptor.phrase))
+        minimum_phrase_support = max(3, math.ceil(len(rows) * 0.35))
+        minimum_anchor_share = 0.45
+        if best_count >= minimum_phrase_support and anchor_count > 0 and (best_count / anchor_count) >= minimum_anchor_share:
+            return " ".join(_format_label(token) for token in best_phrase)
+
+    return descriptor.label
+
+
+def _apply_duplicate_suffixes(
+    duplicate_group: list[tuple[int, ...]],
+    labels_by_constellation: dict[tuple[int, ...], str],
+    rows_by_constellation: dict[tuple[int, ...], list[dict]],
+) -> None:
+    ordered_group = sorted(
+        duplicate_group,
+        key=lambda constellation_key: (
+            -len(rows_by_constellation[constellation_key]),
+            labels_by_constellation[constellation_key].casefold(),
+            constellation_key,
+        ),
+    )
+    for index, constellation_key in enumerate(ordered_group, start=1):
+        if index == 1:
+            continue
+        labels_by_constellation[constellation_key] = f"{labels_by_constellation[constellation_key]} {index}"
+
+
+def _resolve_constellation_labels(
+    constellations: list[list[int]],
+    layout_by_tmdb_id: dict[int, dict],
+    neighbor_by_tmdb_id: dict[int, dict],
+) -> dict[tuple[int, ...], str]:
+    rows_by_constellation: dict[tuple[int, ...], list[dict]] = {}
+    descriptors_by_constellation: dict[tuple[int, ...], LabelDescriptor] = {}
+
+    for constellation in constellations:
+        constellation_key = tuple(sorted(constellation))
+        cluster_rows = [
+            layout_by_tmdb_id[tmdb_id]
+            | {
+                "neighbor_count": neighbor_by_tmdb_id.get(tmdb_id, {}).get("neighbors")
+                and len(neighbor_by_tmdb_id[tmdb_id]["neighbors"])
+                or layout_by_tmdb_id[tmdb_id].get("neighbor_count", 0)
+            }
+            for tmdb_id in constellation_key
+        ]
+        rows_by_constellation[constellation_key] = cluster_rows
+        descriptors_by_constellation[constellation_key] = _derive_constellation_label_descriptor(cluster_rows)
+
+    labels_by_constellation = {
+        constellation_key: descriptor.label
+        for constellation_key, descriptor in descriptors_by_constellation.items()
+    }
+
+    grouped_by_label: dict[str, list[tuple[int, ...]]] = defaultdict(list)
+    for constellation_key, label in labels_by_constellation.items():
+        grouped_by_label[label.casefold()].append(constellation_key)
+
+    for duplicate_group in grouped_by_label.values():
+        if len(duplicate_group) <= 1:
+            continue
+
+        used_labels = {labels_by_constellation[key].casefold() for key in duplicate_group}
+        for constellation_key in sorted(duplicate_group):
+            descriptor = descriptors_by_constellation[constellation_key]
+            replacement = _derive_duplicate_safe_label(rows_by_constellation[constellation_key], descriptor)
+            current_label = labels_by_constellation[constellation_key]
+            used_labels.discard(current_label.casefold())
+            if replacement.casefold() not in used_labels or replacement.casefold() == current_label.casefold():
+                labels_by_constellation[constellation_key] = replacement
+            used_labels.add(labels_by_constellation[constellation_key].casefold())
+
+        remaining_duplicates: dict[str, list[tuple[int, ...]]] = defaultdict(list)
+        for constellation_key in duplicate_group:
+            remaining_duplicates[labels_by_constellation[constellation_key].casefold()].append(constellation_key)
+        for unresolved_group in remaining_duplicates.values():
+            if len(unresolved_group) > 1:
+                _apply_duplicate_suffixes(unresolved_group, labels_by_constellation, rows_by_constellation)
+
+    return labels_by_constellation
+
+
+def _merge_duplicate_unigram_constellations(
+    constellations: list[list[int]],
+    layout_by_tmdb_id: dict[int, dict],
+    neighbor_by_tmdb_id: dict[int, dict],
+) -> list[list[int]]:
+    if len(constellations) <= 1:
+        return constellations
+
+    grouped: dict[tuple[str, ...], list[list[int]]] = defaultdict(list)
+    passthrough: list[list[int]] = []
+
+    for constellation in constellations:
+        cluster_rows = [
+            layout_by_tmdb_id[tmdb_id]
+            | {
+                "neighbor_count": neighbor_by_tmdb_id.get(tmdb_id, {}).get("neighbors")
+                and len(neighbor_by_tmdb_id[tmdb_id]["neighbors"])
+                or layout_by_tmdb_id[tmdb_id].get("neighbor_count", 0)
+            }
+            for tmdb_id in sorted(constellation)
+        ]
+        descriptor = _derive_constellation_label_descriptor(cluster_rows)
+        if descriptor.source == "phrase" and descriptor.phrase and len(descriptor.phrase) == 1:
+            grouped[descriptor.phrase].append(constellation)
+        else:
+            passthrough.append(sorted(constellation))
+
+    merged = list(passthrough)
+    for duplicate_group in grouped.values():
+        if len(duplicate_group) == 1:
+            merged.append(sorted(duplicate_group[0]))
+            continue
+        merged_nodes = sorted({tmdb_id for constellation in duplicate_group for tmdb_id in constellation})
+        merged.append(merged_nodes)
+    return merged
 
 
 def _simple_stem(token: str) -> str:
@@ -175,13 +342,13 @@ def _token_family_match(left: str, right: str) -> bool:
     if _simple_stem(left) == _simple_stem(right):
         return True
     shorter, longer = sorted((left, right), key=len)
-    if len(shorter) >= 4 and (longer.startswith(shorter) or shorter in longer):
+    if len(shorter) >= 4 and longer.startswith(shorter):
         return True
     return False
 
 
 def _row_matches_phrase(row: dict, phrase: tuple[str, ...]) -> bool:
-    tokens = _label_tokens(row)
+    tokens = _label_tokens(row) if len(phrase) == 1 else _title_tokens(row, include_stopwords=True)
     if not tokens:
         return False
     if len(phrase) == 1:
@@ -469,6 +636,7 @@ def run_clustering_stage(
                     max_nodes_per_constellation=max_nodes_per_constellation,
                 )
             )
+        constellations = _merge_duplicate_unigram_constellations(constellations, layout_by_tmdb_id, neighbor_by_tmdb_id)
 
         bucket_key = _bucket_key(script_bucket)
         sorted_constellations = sorted(
@@ -479,11 +647,11 @@ def run_clustering_stage(
                 constellation[0],
             ),
         )
+        labels_by_constellation = _resolve_constellation_labels(sorted_constellations, layout_by_tmdb_id, neighbor_by_tmdb_id)
 
         for index, constellation in enumerate(sorted_constellations, start=1):
             cluster_id = f"{bucket_key}-{index:03d}"
-            cluster_rows = [layout_by_tmdb_id[tmdb_id] | {"neighbor_count": neighbor_by_tmdb_id.get(tmdb_id, {}).get("neighbors") and len(neighbor_by_tmdb_id[tmdb_id]["neighbors"]) or layout_by_tmdb_id[tmdb_id].get("neighbor_count", 0)} for tmdb_id in constellation]
-            cluster_label = _derive_constellation_label(cluster_rows)
+            cluster_label = labels_by_constellation[tuple(sorted(constellation))]
             for tmdb_id in sorted(constellation):
                 base_row = dict(layout_by_tmdb_id[tmdb_id])
                 base_row["cluster_id"] = cluster_id

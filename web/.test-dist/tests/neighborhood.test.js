@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const node_test_1 = __importDefault(require("node:test"));
 const strict_1 = __importDefault(require("node:assert/strict"));
 const state_1 = require("../src/app/state");
-const artifacts_1 = require("../src/search/artifacts");
+const artifacts_1 = require("../src/neighborhood/artifacts");
 (0, node_test_1.default)("loadExactNeighborhood parses browser artifact payload", async () => {
     const expected = {
         tmdb_id: 11,
@@ -18,9 +18,28 @@ const artifacts_1 = require("../src/search/artifacts");
         similarity_floor: 0.2,
         neighbors: [],
     };
-    const payload = await (0, artifacts_1.loadExactNeighborhood)(async () => ({
+    const manifest = {
+        family: "exact-neighborhood-sharded",
+        shard_strategy: "tmdb-id-modulo",
+        shard_count: 512,
+        shard_key_width: 3,
+        shard_path_template: "shards/{shard_key}.json",
+    };
+    const payload = await (0, artifacts_1.loadExactNeighborhood)(async (input) => ({
         ok: true,
-        json: async () => expected,
+        json: async () => {
+            if (input.includes("manifest.json")) {
+                return manifest;
+            }
+            strict_1.default.equal(/shards\/00b\.json$/.test(input), true);
+            return {
+                shard_key: "00b",
+                entry_count: 1,
+                entries: {
+                    "11": expected,
+                },
+            };
+        },
     }), 11);
     strict_1.default.deepEqual(payload, expected);
 });

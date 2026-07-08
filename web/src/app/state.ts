@@ -1,5 +1,5 @@
 import type { AtlasManifestPayload, AtlasOverviewPayload, AtlasRegionPayload } from "../map/types";
-import type { AppStatus, ExactNeighborhoodPayload } from "../search/types";
+import type { AppStatus, ExactNeighborhoodPayload } from "../neighborhood/types";
 
 export type ViewportState = {
   centerX: number;

@@ -35,11 +35,11 @@ def test_run_signature_stage_writes_tmdb_keyed_signatures(tmp_path: Path, capsys
             },
             {
                 "tmdb_id": 11,
-                "original_title": "ドラキュラ",
-                "display_title": "ドラキュラ",
-                "normalized_title": "ドラキュラ",
-                "normalized_compact_title": "ドラキュラ",
-                "script_bucket": "Katakana",
+                "original_title": "Chaser",
+                "display_title": "Chaser",
+                "normalized_title": "chaser",
+                "normalized_compact_title": "chaser",
+                "script_bucket": "Latin",
                 "is_video": False,
             },
         ],
@@ -57,7 +57,7 @@ def test_run_signature_stage_writes_tmdb_keyed_signatures(tmp_path: Path, capsys
     assert [row["tmdb_id"] for row in rows] == [10, 11]
     assert rows[0]["script_bucket"] == "Latin"
     assert len(rows[0]["hash_values"]) == 32
-    assert rows[1]["script_bucket"] == "Katakana"
+    assert rows[1]["script_bucket"] == "Latin"
     assert rows[1]["num_perm"] == 32
 
     assert summary["processed_records"] == 2

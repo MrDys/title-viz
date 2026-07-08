@@ -739,6 +739,159 @@ def test_run_clustering_stage_prunes_non_impossible_intrusions(tmp_path: Path) -
     assert cluster_by_title["REMOTE VIEWING"] != cluster_by_title["Mission: Impossible"]
 
 
+def test_run_clustering_stage_disambiguates_duplicate_unigram_labels(tmp_path: Path) -> None:
+    titles = [
+        "Black Christmas",
+        "Christmas Evil",
+        "Office Christmas Party",
+        "A Christmas Story",
+        "Last Christmas",
+        "Christmas Vacation",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.74), (3, titles[2], 0.7)],
+            2: [(1, titles[0], 0.74), (3, titles[2], 0.69)],
+            3: [(1, titles[0], 0.7), (2, titles[1], 0.69)],
+            4: [(5, titles[4], 0.75), (6, titles[5], 0.73)],
+            5: [(4, titles[3], 0.75), (6, titles[5], 0.7)],
+            6: [(4, titles[3], 0.73), (5, titles[4], 0.7)],
+        },
+    )
+
+    cluster_ids = {row["cluster_id"] for row in rows}
+    labels = {row["cluster_label"] for row in rows}
+    assert len(cluster_ids) == 1
+    assert labels == {"Christmas"}
+
+
+def test_run_clustering_stage_keeps_unigram_label_when_bigram_is_weak(tmp_path: Path) -> None:
+    titles = [
+        "Secret",
+        "Secret Agent",
+        "Secret Garden",
+        "Secret of Success",
+        "Secret World",
+        "Secret Window",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.78), (3, titles[2], 0.76), (4, titles[3], 0.74)],
+            2: [(1, titles[0], 0.78), (3, titles[2], 0.72), (5, titles[4], 0.68)],
+            3: [(1, titles[0], 0.76), (2, titles[1], 0.72), (6, titles[5], 0.67)],
+            4: [(1, titles[0], 0.74), (5, titles[4], 0.69)],
+            5: [(2, titles[1], 0.68), (4, titles[3], 0.69), (6, titles[5], 0.7)],
+            6: [(3, titles[2], 0.67), (5, titles[4], 0.7)],
+        },
+    )
+
+    labels = {row["cluster_id"]: row["cluster_label"] for row in rows}
+    assert set(labels.values()) == {"Secret"}
+
+
+def test_run_clustering_stage_prefers_strong_multiword_field_label(tmp_path: Path) -> None:
+    titles = [
+        "National Theatre Live: Hamlet",
+        "National Theatre Live: Medea",
+        "National Theatre Live: The Threepenny Opera",
+        "National Theatre Live: Frankenstein",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.87), (3, titles[2], 0.84), (4, titles[3], 0.83)],
+            2: [(1, titles[0], 0.87), (3, titles[2], 0.82), (4, titles[3], 0.81)],
+            3: [(1, titles[0], 0.84), (2, titles[1], 0.82), (4, titles[3], 0.8)],
+            4: [(1, titles[0], 0.83), (2, titles[1], 0.81), (3, titles[2], 0.8)],
+        },
+    )
+
+    labels = {row["cluster_label"] for row in rows}
+    assert labels == {"National Theatre Live"}
+
+
+def test_run_clustering_stage_does_not_promote_weak_dark_phrase_over_dark_field(tmp_path: Path) -> None:
+    titles = [
+        "Dark Star",
+        "Dark City",
+        "Dark Water",
+        "Welcome to the Darkness",
+        "After Dark",
+        "Darkness Falls",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.78), (3, titles[2], 0.76), (4, titles[3], 0.69)],
+            2: [(1, titles[0], 0.78), (3, titles[2], 0.75), (5, titles[4], 0.67)],
+            3: [(1, titles[0], 0.76), (2, titles[1], 0.75), (6, titles[5], 0.68)],
+            4: [(1, titles[0], 0.69), (5, titles[4], 0.66)],
+            5: [(2, titles[1], 0.67), (4, titles[3], 0.66), (6, titles[5], 0.65)],
+            6: [(3, titles[2], 0.68), (5, titles[4], 0.65)],
+        },
+    )
+
+    labels = {row["cluster_label"] for row in rows}
+    assert labels == {"Dark"}
+
+
+def test_run_clustering_stage_does_not_promote_weak_devil_phrase_over_devil_field(tmp_path: Path) -> None:
+    titles = [
+        "The Devil",
+        "Devil's Due",
+        "The Devil's Chair",
+        "Eye of the Devil",
+        "Devil in a Blue Dress",
+        "Daredevil",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.79), (3, titles[2], 0.77), (4, titles[3], 0.75)],
+            2: [(1, titles[0], 0.79), (3, titles[2], 0.78), (5, titles[4], 0.72)],
+            3: [(1, titles[0], 0.77), (2, titles[1], 0.78), (4, titles[3], 0.73), (6, titles[5], 0.67)],
+            4: [(1, titles[0], 0.75), (3, titles[2], 0.73), (5, titles[4], 0.71)],
+            5: [(2, titles[1], 0.72), (4, titles[3], 0.71), (6, titles[5], 0.66)],
+            6: [(3, titles[2], 0.67), (5, titles[4], 0.66)],
+        },
+    )
+
+    devil_cluster_id = next(row["cluster_id"] for row in rows if row["display_title"] == "The Devil")
+    devil_cluster_labels = {row["cluster_label"] for row in rows if row["cluster_id"] == devil_cluster_id}
+    assert devil_cluster_labels == {"Devil"}
+
+
+def test_run_clustering_stage_does_not_treat_mother_and_brother_as_other_titles(tmp_path: Path) -> None:
+    titles = [
+        "Other",
+        "Other Side",
+        "Mother",
+        "Brother",
+    ]
+    rows = run_case(
+        tmp_path,
+        titles,
+        {
+            1: [(2, titles[1], 0.9), (3, titles[2], 0.59)],
+            2: [(1, titles[0], 0.9), (4, titles[3], 0.58)],
+            3: [(1, titles[0], 0.59)],
+            4: [(2, titles[1], 0.58)],
+        },
+    )
+
+    cluster_by_title = {row["display_title"]: row["cluster_id"] for row in rows}
+    assert cluster_by_title["Other"] == cluster_by_title["Other Side"]
+    assert cluster_by_title["Mother"] != cluster_by_title["Other"]
+    assert cluster_by_title["Brother"] != cluster_by_title["Other"]
+
+
 def test_run_clustering_stage_prefers_walking_family_over_living_dead_chain(tmp_path: Path) -> None:
     titles = [
         "Walking Man",

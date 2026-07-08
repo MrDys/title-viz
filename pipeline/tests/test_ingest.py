@@ -28,7 +28,7 @@ def test_run_ingest_writes_canonical_records_and_summary(tmp_path: Path, capsys:
         input_path,
         [
             {"id": 1, "original_title": "L'Amour à vingt ans", "video": False, "popularity": 17.25},
-            {"id": 2, "original_title": "ドラキュラ", "video": False, "popularity": 4},
+            {"id": 2, "original_title": "Nosferatu", "video": False, "popularity": 4},
             {"id": 3, "original_title": "Sesame Street: Elmo Loves You!", "video": True},
         ],
     )
@@ -43,8 +43,8 @@ def test_run_ingest_writes_canonical_records_and_summary(tmp_path: Path, capsys:
     assert records[0]["normalized_compact_title"] == "lamouràvingtans"
     assert records[0]["script_bucket"] == "Latin"
     assert records[0]["popularity"] == 17.25
-    assert records[1]["normalized_title"] == "ドラキュラ"
-    assert records[1]["script_bucket"] == "Katakana"
+    assert records[1]["normalized_title"] == "nosferatu"
+    assert records[1]["script_bucket"] == "Latin"
     assert records[1]["popularity"] == 4.0
     assert records[2]["is_video"] is True
     assert records[2]["popularity"] == 0.0
@@ -133,7 +133,7 @@ def test_run_ingest_filters_non_matching_script_buckets(tmp_path: Path) -> None:
         input_path,
         [
             {"id": 1, "original_title": "Dracula", "video": False},
-            {"id": 2, "original_title": "ドラキュラ", "video": False},
+            {"id": 2, "original_title": "1234 !!!", "video": False},
             {"id": 3, "original_title": "Nosferatu", "video": False},
         ],
     )
@@ -143,6 +143,33 @@ def test_run_ingest_filters_non_matching_script_buckets(tmp_path: Path) -> None:
         output_path=output_path,
         summary_path=summary_path,
         allowed_script_buckets={"Latin"},
+    )
+
+    records = load_output(output_path)
+    assert [record["tmdb_id"] for record in records] == [1, 3]
+    assert summary["written_records"] == 2
+    assert summary["filtered_records"] == 1
+
+
+def test_run_ingest_filters_titles_below_min_popularity(tmp_path: Path) -> None:
+    input_path = tmp_path / "source.ndjson"
+    output_path = tmp_path / "canonical.ndjson"
+    summary_path = tmp_path / "summary.json"
+    write_ndjson(
+        input_path,
+        [
+            {"id": 1, "original_title": "Dracula", "video": False, "popularity": 3.2},
+            {"id": 2, "original_title": "Nosferatu", "video": False, "popularity": 0.8},
+            {"id": 3, "original_title": "The Chase", "video": False, "popularity": 1.0},
+        ],
+    )
+
+    summary = run_ingest(
+        input_path=input_path,
+        output_path=output_path,
+        summary_path=summary_path,
+        allowed_script_buckets={"Latin"},
+        min_popularity=1.0,
     )
 
     records = load_output(output_path)

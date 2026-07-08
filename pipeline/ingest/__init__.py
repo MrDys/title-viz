@@ -47,6 +47,7 @@ def run_ingest(
     summary_path: Path,
     *,
     allowed_script_buckets: set[str] | None = None,
+    min_popularity: float = 0.0,
 ) -> dict:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +75,9 @@ def run_ingest(
                 continue
 
             if allowed_script_buckets is not None and canonical["script_bucket"] not in allowed_script_buckets:
+                filtered_records += 1
+                continue
+            if canonical["popularity"] < min_popularity:
                 filtered_records += 1
                 continue
 

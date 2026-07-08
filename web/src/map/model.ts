@@ -31,7 +31,7 @@ export async function ensureRegionForTmdbId(
     if (loadedRegions[regionEntry.cluster_id]) {
       continue;
     }
-    const region = await loadAtlasRegion(fetcher, regionEntry.path);
+    const region = await loadAtlasRegion(fetcher, regionEntry);
     loadedRegions[region.cluster_id] = region;
     if (region.nodes.some((node) => node.tmdb_id === tmdbId)) {
       return { region, loadedRegions };

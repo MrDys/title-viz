@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { applyNeighborhoodLoaded, createInitialAppState, startNeighborhoodLoad } from "../src/app/state";
-import { loadExactNeighborhood } from "../src/search/artifacts";
-import type { ExactNeighborhoodPayload } from "../src/search/types";
+import { loadExactNeighborhood } from "../src/neighborhood/artifacts";
+import type { ExactNeighborhoodPayload } from "../src/neighborhood/types";
 
 test("loadExactNeighborhood parses browser artifact payload", async () => {
   const expected: ExactNeighborhoodPayload = {
@@ -17,9 +17,29 @@ test("loadExactNeighborhood parses browser artifact payload", async () => {
     neighbors: [],
   };
 
-  const payload = await loadExactNeighborhood(async () => ({
+  const manifest = {
+    family: "exact-neighborhood-sharded",
+    shard_strategy: "tmdb-id-modulo",
+    shard_count: 512,
+    shard_key_width: 3,
+    shard_path_template: "shards/{shard_key}.json",
+  } as const;
+
+  const payload = await loadExactNeighborhood(async (input) => ({
     ok: true,
-    json: async () => expected,
+    json: async () => {
+      if (input.includes("manifest.json")) {
+        return manifest;
+      }
+      assert.equal(/shards\/00b\.json$/.test(input), true);
+      return {
+        shard_key: "00b",
+        entry_count: 1,
+        entries: {
+          "11": expected,
+        },
+      };
+    },
   }) as never, 11);
 
   assert.deepEqual(payload, expected);

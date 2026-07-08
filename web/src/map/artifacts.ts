@@ -1,5 +1,12 @@
 import { buildArtifactUrl } from "../config";
-import type { AtlasManifestPayload, AtlasOverviewPayload, AtlasRegionPayload } from "./types";
+import type {
+  AtlasManifestPayload,
+  AtlasOverviewCluster,
+  AtlasOverviewPayload,
+  AtlasRegionManifestEntry,
+  AtlasRegionPayload,
+  AtlasRegionShardPayload,
+} from "./types";
 
 type JsonResponse<T> = {
   ok: boolean;
@@ -16,6 +23,8 @@ async function readJson<T>(fetcher: Fetcher, input: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+const regionShardCache = new Map<string, Promise<AtlasRegionShardPayload>>();
+
 export function loadAtlasManifest(fetcher: Fetcher, input = "multiscale-map/manifest.json"): Promise<AtlasManifestPayload> {
   return readJson<AtlasManifestPayload>(fetcher, buildArtifactUrl(input));
 }
@@ -30,8 +39,22 @@ export function loadAtlasOverview(
 
 export function loadAtlasRegion(
   fetcher: Fetcher,
-  regionPath: string,
+  regionRef: Pick<AtlasRegionManifestEntry, "shard_path" | "entry_key"> | Pick<AtlasOverviewCluster, "shard_path" | "entry_key">,
   basePath = "multiscale-map",
 ): Promise<AtlasRegionPayload> {
-  return readJson<AtlasRegionPayload>(fetcher, buildArtifactUrl(`${basePath}/${regionPath}`));
+  const cacheKey = `${basePath}::${regionRef.shard_path}`;
+  const cachedShard = regionShardCache.get(cacheKey);
+  const shardPromise =
+    cachedShard ?? readJson<AtlasRegionShardPayload>(fetcher, buildArtifactUrl(`${basePath}/${regionRef.shard_path}`));
+  if (!cachedShard) {
+    regionShardCache.set(cacheKey, shardPromise);
+  }
+
+  return shardPromise.then((shard) => {
+    const payload = shard.entries[regionRef.entry_key];
+    if (!payload) {
+      throw new Error(`Failed to load atlas region ${regionRef.entry_key}`);
+    }
+    return payload;
+  });
 }

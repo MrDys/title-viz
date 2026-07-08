@@ -17,11 +17,11 @@ async function ensureRegionForTmdbId(fetcher, manifest, atlasRegions, tmdbId) {
         return { region: existing, loadedRegions: atlasRegions };
     }
     const loadedRegions = { ...atlasRegions };
-    for (const regionEntry of manifest.regions) {
+    for (const regionEntry of manifest.regions ?? []) {
         if (loadedRegions[regionEntry.cluster_id]) {
             continue;
         }
-        const region = await (0, artifacts_1.loadAtlasRegion)(fetcher, regionEntry.path);
+        const region = await (0, artifacts_1.loadAtlasRegion)(fetcher, regionEntry);
         loadedRegions[region.cluster_id] = region;
         if (region.nodes.some((node) => node.tmdb_id === tmdbId)) {
             return { region, loadedRegions };

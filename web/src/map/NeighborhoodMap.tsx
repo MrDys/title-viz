@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent }
 import { Application, Container, Graphics, Text } from "pixi.js";
 
 import type { ViewportState } from "../app/state";
-import type { ExactNeighborhoodPayload } from "../search/types";
+import type { ExactNeighborhoodPayload } from "../neighborhood/types";
 import type { AtlasOverviewCluster, AtlasOverviewPayload, AtlasRegionNode, AtlasRegionPayload } from "./types";
 
 type NeighborhoodMapProps = {

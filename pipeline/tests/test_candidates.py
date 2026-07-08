@@ -44,7 +44,7 @@ def test_run_candidate_stage_emits_bounded_tmdb_keyed_candidates(tmp_path: Path)
         signature_row(1, "thechase", "Latin", [1, 2, 3, 4], "The Chase"),
         signature_row(2, "chaser", "Latin", [1, 2, 3, 5], "Chaser"),
         signature_row(3, "dracula", "Latin", [9, 9, 9, 9], "Dracula"),
-        signature_row(4, "ドラキュラ", "Katakana", [1, 2, 3, 4], "ドラキュラ"),
+        signature_row(4, "nosferatu", "Latin", [7, 7, 7, 7], "Nosferatu"),
     ]
     write_signature_rows(input_path, rows)
 

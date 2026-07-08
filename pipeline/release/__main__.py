@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--overview-similarity-floor", type=float, default=0.55)
     parser.add_argument("--max-nodes-per-constellation", type=int, default=800)
     parser.add_argument("--min-nodes-per-overview-cluster", type=int, default=5)
+    parser.add_argument("--min-popularity", type=float, default=0.0)
     parser.add_argument(
         "--script-bucket",
         action="append",
@@ -44,6 +45,7 @@ def main() -> None:
         max_nodes_per_constellation=args.max_nodes_per_constellation,
         min_nodes_per_overview_cluster=args.min_nodes_per_overview_cluster,
         allowed_script_buckets=tuple(args.script_buckets or ["Latin"]),
+        min_popularity=args.min_popularity,
     )
 
 

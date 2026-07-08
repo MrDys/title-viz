@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -55,16 +56,6 @@ def _load_ndjson(path: Path) -> list[dict]:
 
 def _bucket_key(script_bucket: str) -> str:
     return script_bucket.casefold().replace(" ", "-")
-
-
-def _encode_shard_key(prefix: str) -> str:
-    return "-".join(f"{ord(character):06x}" for character in prefix)
-
-
-def _base_prefix(value: str) -> str:
-    if not value:
-        return "_"
-    return value[:1] if len(value) == 1 else value[:2]
 
 
 def _region_bounds(group: list[dict]) -> dict:
@@ -204,143 +195,24 @@ def _build_clustered_region_descriptors(rows: list[dict]) -> list[dict]:
     return descriptors
 
 
-def _split_search_entries(
-    entries: list[dict],
-    *,
-    prefix: str,
-    max_entries_per_shard: int,
-    split_prefixes: set[str],
-) -> list[tuple[str, list[dict]]]:
-    if len(entries) <= max_entries_per_shard or prefix == "_":
-        return [(prefix, entries)]
-
-    split_prefixes.add(prefix)
-    grouped: dict[str, list[dict]] = {}
-    for entry in entries:
-        compact = entry["lookup_terms"][1] if len(entry["lookup_terms"]) > 1 else ""
-        if len(compact) > len(prefix):
-            next_prefix = compact[: len(prefix) + 1]
-        else:
-            next_prefix = prefix
-        grouped.setdefault(next_prefix, []).append(entry)
-
-    shards: list[tuple[str, list[dict]]] = []
-    for next_prefix, grouped_entries in sorted(grouped.items(), key=lambda item: item[0]):
-        if next_prefix == prefix:
-            shards.append((next_prefix, grouped_entries))
-        else:
-            shards.extend(
-                _split_search_entries(
-                    grouped_entries,
-                    prefix=next_prefix,
-                    max_entries_per_shard=max_entries_per_shard,
-                    split_prefixes=split_prefixes,
-                )
-            )
-    return shards
-
-
-def package_search_index(input_path: Path, output_dir: Path, summary_path: Path, *, max_entries_per_shard: int = 512) -> dict:
-    rows = _load_ndjson(input_path)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    shards_dir = output_dir / "shards"
-    shards_dir.mkdir(parents=True, exist_ok=True)
-    summary_path.parent.mkdir(parents=True, exist_ok=True)
-
-    region_descriptors = _build_region_descriptors(rows)
-    location_by_tmdb_id = {
-        node["tmdb_id"]: {"cluster_id": descriptor["cluster_id"], "region_path": descriptor["path"]}
-        for descriptor in region_descriptors
-        for node in descriptor["nodes"]
-    }
-
-    bucket_entries: dict[tuple[str, str], list[dict]] = {}
-    for row in sorted(rows, key=lambda item: item["tmdb_id"]):
-        lookup_terms = [row["normalized_title"], row["normalized_compact_title"]]
-        lookup_terms = [term for term in lookup_terms if term]
-        location = location_by_tmdb_id[row["tmdb_id"]]
-        entry = {
-            "tmdb_id": row["tmdb_id"],
-            "display_title": row["display_title"],
-            "original_title": row["original_title"],
-            "script_bucket": row["script_bucket"],
-            "lookup_terms": lookup_terms,
-            "cluster_id": location["cluster_id"],
-            "region_path": location["region_path"],
-        }
-        bucket_key = _bucket_key(row["script_bucket"])
-        bucket_entries.setdefault((row["script_bucket"], bucket_key), []).append(entry)
-
-    manifest_buckets = []
-    for (script_bucket, bucket_key), entries in sorted(bucket_entries.items(), key=lambda item: item[0][1]):
-        root_groups: dict[str, list[dict]] = {}
-        for entry in entries:
-            compact = entry["lookup_terms"][1] if len(entry["lookup_terms"]) > 1 else ""
-            root_groups.setdefault(_base_prefix(compact), []).append(entry)
-
-        split_prefixes: set[str] = set()
-        shard_keys: set[str] = set()
-        shard_count = 0
-        for root_prefix, root_entries in sorted(root_groups.items(), key=lambda item: item[0]):
-            shards = _split_search_entries(
-                root_entries,
-                prefix=root_prefix,
-                max_entries_per_shard=max_entries_per_shard,
-                split_prefixes=split_prefixes,
-            )
-            for prefix, shard_entries in shards:
-                shard_key = _encode_shard_key(prefix)
-                shard_keys.add(shard_key)
-                shard_payload = {
-                    "family": "search-index-shard",
-                    "script_bucket": script_bucket,
-                    "bucket_key": bucket_key,
-                    "shard_key": shard_key,
-                    "entries": shard_entries,
-                }
-                destination = shards_dir / bucket_key / f"{shard_key}.json"
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_text(json.dumps(shard_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-                shard_count += 1
-
-        manifest_buckets.append(
-            {
-                "script_bucket": script_bucket,
-                "bucket_key": bucket_key,
-                "prefix_strategy": "adaptive-compact-prefix",
-                "split_prefixes": sorted(_encode_shard_key(prefix) for prefix in split_prefixes),
-                "shard_keys": sorted(shard_keys),
-                "shard_count": shard_count,
-            }
-        )
-
-    manifest = {
-        "family": "search-index-sharded",
-        "shard_strategy": "adaptive-compact-prefix",
-        "buckets": manifest_buckets,
-    }
-    (output_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-    summary = PackagingSummary(
-        source_path=str(input_path),
-        output_path=str(output_dir),
-        summary_path=str(summary_path),
-        written_records=len(rows),
-        family="search-index",
-    )
-    summary_dict = asdict(summary)
-    summary_path.write_text(json.dumps(summary_dict, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"packaging complete family=search-index written_records={len(rows)}")
-    return summary_dict
-
-
 def package_exact_neighborhood(input_path: Path, output_dir: Path, summary_path: Path) -> dict:
     rows = _load_ndjson(input_path)
+    if output_dir.exists():
+        for child in output_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
     output_dir.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
+    shard_count = 512
+    shard_key_width = len(f"{shard_count - 1:x}")
+    shards_dir = output_dir / "shards"
+    shards_dir.mkdir(parents=True, exist_ok=True)
 
-    manifest_entries = []
+    buckets: dict[str, dict[str, dict]] = {}
     for row in sorted(rows, key=lambda item: item["tmdb_id"]):
+        shard_key = f"{row['tmdb_id'] % shard_count:0{shard_key_width}x}"
         payload = {
             "tmdb_id": row["tmdb_id"],
             "display_title": row["display_title"],
@@ -351,16 +223,28 @@ def package_exact_neighborhood(input_path: Path, output_dir: Path, summary_path:
             "similarity_floor": row["similarity_floor"],
             "neighbors": row["neighbors"],
         }
-        file_name = f"{row['tmdb_id']}.json"
-        (output_dir / file_name).write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        buckets.setdefault(shard_key, {})[str(row["tmdb_id"])] = payload
+
+    for shard_key, entries in sorted(buckets.items(), key=lambda item: item[0]):
+        shard_payload = {
+            "shard_key": shard_key,
+            "entry_count": len(entries),
+            "entries": entries,
+        }
+        (shards_dir / f"{shard_key}.json").write_text(
+            json.dumps(shard_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        manifest_entries.append({"tmdb_id": row["tmdb_id"], "path": file_name})
 
-    manifest = {"family": "exact-neighborhood", "entries": manifest_entries}
+    manifest = {
+        "family": "exact-neighborhood-sharded",
+        "shard_strategy": "tmdb-id-modulo",
+        "shard_count": shard_count,
+        "shard_key_width": shard_key_width,
+        "shard_path_template": "shards/{shard_key}.json",
+    }
     (output_dir / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
@@ -384,11 +268,18 @@ def package_multiscale_map(
     *,
     max_nodes_per_region: int = 4000,
     min_nodes_per_overview_cluster: int = 5,
+    regions_per_shard: int = 128,
 ) -> dict:
     rows = _load_ndjson(input_path)
+    if output_dir.exists():
+        for child in output_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
     output_dir.mkdir(parents=True, exist_ok=True)
-    regions_dir = output_dir / "regions"
-    regions_dir.mkdir(parents=True, exist_ok=True)
+    region_shards_dir = output_dir / "region-shards"
+    region_shards_dir.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 
     if rows and all("cluster_id" in row for row in rows):
@@ -396,40 +287,67 @@ def package_multiscale_map(
     else:
         region_descriptors = _build_region_descriptors(rows, max_nodes_per_region=max_nodes_per_region)
 
+    region_locators: list[dict] = []
     overview_candidates = []
-    for descriptor in region_descriptors:
-        overview_candidates.append(
-            {
+    ordered_descriptors = sorted(region_descriptors, key=lambda descriptor: descriptor["cluster_id"])
+    region_shard_count = max(1, (len(ordered_descriptors) + regions_per_shard - 1) // regions_per_shard)
+    shard_key_width = max(3, len(f"{region_shard_count - 1:x}"))
+
+    for shard_index, start in enumerate(range(0, len(ordered_descriptors), regions_per_shard)):
+        shard_key = f"{shard_index:0{shard_key_width}x}"
+        shard_path = f"region-shards/{shard_key}.json"
+        shard_descriptors = ordered_descriptors[start : start + regions_per_shard]
+        shard_entries: dict[str, dict] = {}
+
+        for descriptor in shard_descriptors:
+            region_locator = {
                 "cluster_id": descriptor["cluster_id"],
                 "label": descriptor["label"],
                 "node_count": descriptor["node_count"],
-                "centroid": descriptor["centroid"],
-                "bounds": descriptor["bounds"],
-                "path": descriptor["path"],
+                "shard_path": shard_path,
+                "entry_key": descriptor["cluster_id"],
             }
-        )
-        region_payload = {
-            "family": "multiscale-map-region",
-            "scale": "fine",
-            "cluster_id": descriptor["cluster_id"],
-            "label": descriptor["label"],
-            "node_count": descriptor["node_count"],
-            "nodes": [
+            region_locators.append(region_locator)
+            overview_candidates.append(
                 {
-                    "tmdb_id": row["tmdb_id"],
-                    "display_title": row["display_title"],
-                    "original_title": row["original_title"],
-                    "script_bucket": row["script_bucket"],
-                    "popularity": float(row.get("popularity", 0.0)),
-                    "neighbor_count": row["neighbor_count"],
-                    "x": row["x"],
-                    "y": row["y"],
+                    "cluster_id": descriptor["cluster_id"],
+                    "label": descriptor["label"],
+                    "node_count": descriptor["node_count"],
+                    "centroid": descriptor["centroid"],
+                    "bounds": descriptor["bounds"],
+                    "shard_path": shard_path,
+                    "entry_key": descriptor["cluster_id"],
                 }
-                for row in descriptor["nodes"]
-            ],
+            )
+            shard_entries[descriptor["cluster_id"]] = {
+                "family": "multiscale-map-region",
+                "scale": "fine",
+                "cluster_id": descriptor["cluster_id"],
+                "label": descriptor["label"],
+                "node_count": descriptor["node_count"],
+                "nodes": [
+                    {
+                        "tmdb_id": row["tmdb_id"],
+                        "display_title": row["display_title"],
+                        "original_title": row["original_title"],
+                        "script_bucket": row["script_bucket"],
+                        "popularity": float(row.get("popularity", 0.0)),
+                        "neighbor_count": row["neighbor_count"],
+                        "x": row["x"],
+                        "y": row["y"],
+                    }
+                    for row in descriptor["nodes"]
+                ],
+            }
+
+        shard_payload = {
+            "family": "multiscale-map-region-shard",
+            "shard_key": shard_key,
+            "entry_count": len(shard_entries),
+            "entries": shard_entries,
         }
-        (output_dir / descriptor["path"]).write_text(
-            json.dumps(region_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        (output_dir / shard_path).write_text(
+            json.dumps(shard_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n",
             encoding="utf-8",
         )
 
@@ -468,6 +386,13 @@ def package_multiscale_map(
             "min_node_count": min_nodes_per_overview_cluster,
         },
         "region_count": len(region_descriptors),
+        "region_shards": {
+            "shard_count": region_shard_count,
+            "regions_per_shard": regions_per_shard,
+            "shard_key_width": shard_key_width,
+            "shard_path_template": "region-shards/{shard_key}.json",
+        },
+        "regions": region_locators,
     }
     (output_dir / "manifest.json").write_text(
         json.dumps(manifest_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",

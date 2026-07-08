@@ -38,6 +38,7 @@ def run_release_build(
     max_nodes_per_constellation: int = 800,
     min_nodes_per_overview_cluster: int = 5,
     allowed_script_buckets: tuple[str, ...] = ("Latin",),
+    min_popularity: float = 0.0,
 ) -> dict:
     release_root = output_root / "release" / release_name
     pipeline_root = release_root / "pipeline"
@@ -61,6 +62,7 @@ def run_release_build(
         output_path=ingest_output,
         summary_path=ingest_summary,
         allowed_script_buckets=set(allowed_script_buckets),
+        min_popularity=min_popularity,
     )
     run_signature_stage(
         input_path=ingest_output,
@@ -135,6 +137,7 @@ def run_release_build(
             "max_nodes_per_constellation": max_nodes_per_constellation,
             "min_nodes_per_overview_cluster": min_nodes_per_overview_cluster,
             "allowed_script_buckets": list(allowed_script_buckets),
+            "min_popularity": min_popularity,
         },
     )
     manifest_dict = asdict(manifest)

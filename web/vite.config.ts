@@ -4,7 +4,8 @@ import { extname, join, resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-const artifactRoot = resolve(__dirname, "../artifacts/release/latin-catalog/browser");
+const releaseName = process.env.TITLE_VIZ_RELEASE_NAME ?? "latin-catalog-public-05";
+const artifactRoot = resolve(__dirname, `../artifacts/release/${releaseName}/browser`);
 
 const contentTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",

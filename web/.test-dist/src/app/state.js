@@ -78,6 +78,8 @@ function applyAtlasRegionLoaded(state, payload, selectedClusterId = payload.clus
         },
         selectedClusterId,
         pendingClusterId: null,
+        selectedNeighborhood: state.selectedClusterId === selectedClusterId ? state.selectedNeighborhood : null,
+        pendingNeighborhoodId: state.selectedClusterId === selectedClusterId ? state.pendingNeighborhoodId : null,
         status: nextStatus,
         message: null,
     };

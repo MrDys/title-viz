@@ -2,7 +2,8 @@ export type AtlasRegionManifestEntry = {
   cluster_id: string;
   label: string;
   node_count: number;
-  path: string;
+  shard_path: string;
+  entry_key: string;
 };
 
 export type AtlasManifestPayload = {
@@ -14,6 +15,12 @@ export type AtlasManifestPayload = {
     min_node_count?: number;
   };
   region_count?: number;
+  region_shards?: {
+    shard_count: number;
+    regions_per_shard: number;
+    shard_key_width: number;
+    shard_path_template: string;
+  };
   regions?: AtlasRegionManifestEntry[];
 };
 
@@ -31,7 +38,8 @@ export type AtlasOverviewCluster = {
     min_y: number;
     max_y: number;
   };
-  path: string;
+  shard_path: string;
+  entry_key: string;
 };
 
 export type AtlasOverviewPayload = {
@@ -60,4 +68,11 @@ export type AtlasRegionPayload = {
   label: string;
   node_count: number;
   nodes: AtlasRegionNode[];
+};
+
+export type AtlasRegionShardPayload = {
+  family: "multiscale-map-region-shard";
+  shard_key: string;
+  entry_count: number;
+  entries: Record<string, AtlasRegionPayload>;
 };

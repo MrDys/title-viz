@@ -14,8 +14,8 @@ import {
   type ViewportState,
 } from "./state";
 import { ensureRegionForTmdbId, loadAtlasManifest, loadAtlasOverview, loadAtlasRegion, NeighborhoodMap } from "../map";
+import { loadExactNeighborhood } from "../neighborhood";
 import { DetailPanel } from "../panels";
-import { loadExactNeighborhood } from "../search";
 
 function deriveRegionCenter(region: { nodes: Array<{ x: number; y: number }> }) {
   const bounds = region.nodes.reduce(
@@ -156,15 +156,16 @@ export function App() {
       return;
     }
 
-    const regionPath =
-      overviewCluster?.path ??
-      appState.atlasManifest?.regions?.find((region) => region.cluster_id === clusterId)?.path;
-    if (!regionPath) {
+    const regionRef =
+      overviewCluster ??
+      appState.atlasManifest?.regions?.find((region) => region.cluster_id === clusterId) ??
+      null;
+    if (!regionRef) {
       return;
     }
 
     setAppState((current) => startAtlasRegionLoad(current, clusterId));
-    void loadAtlasRegion(window.fetch.bind(window), regionPath)
+    void loadAtlasRegion(window.fetch.bind(window), regionRef)
       .then((payload) => {
         const center = deriveRegionCenter(payload);
         setAppState((current) =>

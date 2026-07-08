@@ -18,6 +18,20 @@ export type ExactNeighborhoodPayload = {
   neighbors: ExactNeighborhoodEntry[];
 };
 
+export type ExactNeighborhoodManifest = {
+  family: "exact-neighborhood-sharded";
+  shard_strategy: "tmdb-id-modulo";
+  shard_count: number;
+  shard_key_width: number;
+  shard_path_template: string;
+};
+
+export type ExactNeighborhoodShardPayload = {
+  shard_key: string;
+  entry_count: number;
+  entries: Record<string, ExactNeighborhoodPayload>;
+};
+
 export type AppStatus =
   | "loading-index"
   | "loading-region"
